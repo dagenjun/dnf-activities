@@ -39,11 +39,21 @@ class ActivityStore {
   }
 
   // ========== 黑名单管理 ==========
+  // 黑名单存储完整活动对象，基于标题匹配（标题在爬取和降级数据中一致）
 
   loadBlacklist() {
     try {
       const data = localStorage.getItem(BLACKLIST_KEY);
-      return data ? JSON.parse(data) : [];
+      if (!data) return [];
+      const parsed = JSON.parse(data);
+      // 兼容旧格式（纯 id 数组）→ 迁移为对象格式
+      if (parsed.length > 0 && typeof parsed[0] === 'string') {
+        return parsed.map(id => {
+          const act = colgActivities.find(a => a.id === id);
+          return act ? { title: act.title, id, source: act.source } : { title: id, id, source: 'unknown' };
+        });
+      }
+      return parsed;
     } catch (e) {
       return [];
     }
@@ -61,19 +71,33 @@ class ActivityStore {
     return [...this.blacklist];
   }
 
-  isBlacklisted(id) {
-    return this.blacklist.includes(id);
+  /**
+   * 检查标题是否在黑名单中
+   */
+  isBlacklisted(title) {
+    if (!title) return false;
+    return this.blacklist.some(b => b.title === title);
   }
 
-  addToBlacklist(id) {
-    if (!this.blacklist.includes(id)) {
-      this.blacklist.push(id);
+  /**
+   * 将活动加入黑名单（存储完整对象用于显示）
+   */
+  addToBlacklist(activity) {
+    if (!activity || !activity.title) return;
+    if (!this.isBlacklisted(activity.title)) {
+      this.blacklist.push({
+        title: activity.title,
+        id: activity.id,
+        source: activity.source,
+        endDate: activity.endDate,
+        url: activity.url
+      });
       this.saveBlacklist();
     }
   }
 
-  removeFromBlacklist(id) {
-    this.blacklist = this.blacklist.filter(bid => bid !== id);
+  removeFromBlacklist(title) {
+    this.blacklist = this.blacklist.filter(b => b.title !== title);
     this.saveBlacklist();
   }
 
@@ -100,8 +124,8 @@ class ActivityStore {
     const today = now.toISOString().split('T')[0];
 
     let activities = this.getBySource(source);
-    // 过滤黑名单中的活动
-    activities = activities.filter(a => !this.isBlacklisted(a.id));
+    // 过滤黑名单中的活动（基于标题）
+    activities = activities.filter(a => !this.isBlacklisted(a.title));
     const active = activities.filter(a => a.endDate >= today);
     const expired = activities.length - active.length;
 
@@ -128,8 +152,8 @@ class ActivityStore {
     const activity = this.activities.find(a => a.id === id);
     if (!activity) return null;
 
-    // 加入黑名单
-    this.addToBlacklist(id);
+    // 加入黑名单（基于标题）
+    this.addToBlacklist(activity);
 
     // 从活动列表中移除
     this.activities = this.activities.filter(a => a.id !== id);
@@ -139,16 +163,32 @@ class ActivityStore {
   }
 
   /**
-   * 恢复黑名单中的活动
+   * 恢复黑名单中的活动（按标题匹配）
    */
-  restore(id) {
-    this.removeFromBlacklist(id);
-    // 如果是 COLG 来源的活动，重新从数据源恢复
-    const original = colgActivities.find(a => a.id === id);
+  restore(title) {
+    const item = this.blacklist.find(b => b.title === title);
+    if (!item) return;
+
+    this.removeFromBlacklist(title);
+
+    // 从预置数据或当前列表中恢复
+    const original = colgActivities.find(a => a.title === title);
     if (original) {
       this.activities.unshift({ ...original });
-      this.save();
+    } else if (item.id) {
+      // 手动添加的活动，重建对象
+      this.activities.unshift({
+        id: item.id,
+        title: item.title,
+        source: item.source || 'official',
+        endDate: item.endDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+        startDate: new Date().toISOString().split('T')[0],
+        url: item.url || '',
+        description: '',
+        rewards: ''
+      });
     }
+    this.save();
   }
 
   update(id, updates) {
@@ -165,18 +205,18 @@ class ActivityStore {
 
   /**
    * 从 COLG 爬取最新活动数据
-   * 自动过滤黑名单中的活动
+   * 自动过滤黑名单中的活动（基于标题）
    */
   async collectFromRemote() {
     const result = await crawlColgActivities();
 
-    if (!result.success) {
-      throw new Error(result.error || '爬取失败');
-    }
+    // 爬取失败时，result 已包含降级的预置数据（isFallback: true）
+    const activities = result.activities || [];
+    const isFallback = !!result.isFallback;
 
-    // 过滤黑名单中的活动
-    const filtered = result.activities.filter(a => !this.isBlacklisted(a.id));
-    const blacklistedCount = result.activities.length - filtered.length;
+    // 过滤黑名单中的活动（基于标题）
+    const filtered = activities.filter(a => !this.isBlacklisted(a.title));
+    const blacklistedCount = activities.length - filtered.length;
 
     this.activities = filtered.map(a => ({ ...a, crawledAt: Date.now() }));
     this.save();
@@ -184,14 +224,17 @@ class ActivityStore {
     localStorage.setItem(CRAWL_CACHE_KEY, JSON.stringify({
       crawledAt: new Date().toISOString(),
       count: this.activities.length,
-      blacklisted: blacklistedCount
+      blacklisted: blacklistedCount,
+      isFallback
     }));
 
     return {
       added: filtered.length,
       total: this.activities.length,
       blacklisted: blacklistedCount,
-      crawledAt: new Date().toISOString()
+      crawledAt: new Date().toISOString(),
+      isFallback,
+      count: filtered.length
     };
   }
 

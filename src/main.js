@@ -108,9 +108,13 @@ function initModal() {
     try {
       const result = await window.DnfActivityStore.collectFromRemote();
       renderActivities();
-      let msg = `成功爬取 ${result.added} 个活动`;
-      if (result.blacklisted > 0) msg += `（已跳过 ${result.blacklisted} 个黑名单活动）`;
-      showToast(msg + '！');
+      if (result.isFallback) {
+        showToast(`COLG 反爬触发，已加载 ${result.count} 条预置活动数据`, 'error');
+      } else {
+        let msg = `成功爬取 ${result.added} 个活动`;
+        if (result.blacklisted > 0) msg += `（已跳过 ${result.blacklisted} 个黑名单活动）`;
+        showToast(msg + '！');
+      }
     } catch (e) {
       console.error('Collect failed:', e);
       showToast('爬取失败，请稍后重试', 'error');
@@ -163,33 +167,25 @@ async function renderBlacklist() {
   }
   emptyEl?.classList.add('hidden');
 
-  // 预加载活动数据源用于显示黑名单中的活动名称
-  let colgData = [];
-  try {
-    const mod = await import('./activity-data.js');
-    colgData = mod.colgActivities || [];
-  } catch (e) { /* ignore */ }
-
-  list.forEach(id => {
-    const activity = store.getAll().find(a => a.id === id) || colgData.find(a => a.id === id);
-    const item = document.createElement('div');
-    item.className = 'flex items-center justify-between gap-3 p-3 rounded-md border border-border bg-background';
-    const title = activity ? activity.title : `活动 #${id}`;
-    item.innerHTML = `
+  list.forEach(item => {
+    const title = item.title || `活动 #${item.id}`;
+    const itemEl = document.createElement('div');
+    itemEl.className = 'flex items-center justify-between gap-3 p-3 rounded-md border border-border bg-background';
+    itemEl.innerHTML = `
       <span class="text-sm text-foreground truncate flex-1">${escapeHtml(title)}</span>
       <div class="flex items-center gap-2 shrink-0">
-        <button data-action="restore" data-id="${id}" class="inline-flex items-center gap-1 h-7 px-2 rounded text-xs font-medium text-primary hover:bg-primary/10 transition-colors">
+        <button data-action="restore" data-title="${escapeHtml(title)}" class="inline-flex items-center gap-1 h-7 px-2 rounded text-xs font-medium text-primary hover:bg-primary/10 transition-colors">
           <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
           恢复
         </button>
       </div>
     `;
-    container.appendChild(item);
+    container.appendChild(itemEl);
   });
 
   container.querySelectorAll('[data-action="restore"]').forEach(btn => {
     btn.addEventListener('click', () => {
-      store.restore(btn.dataset.id);
+      store.restore(btn.dataset.title);
       renderBlacklist();
       renderActivities();
       showToast('活动已恢复');

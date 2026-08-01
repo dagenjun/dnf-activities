@@ -2,12 +2,19 @@
  * COLG 活动爬虫解析器
  * 从 https://bbs.colg.cn/thread-9121783-1-1.html 爬取活动数据
  * 
- * 两个表格的列顺序不同！
- * 限时活动表：福利类型 | 福利地址 | 奖励领取须知 | 主要奖励 | 持续时间
- * 长期活动表：福利类型 | 主要奖励 | 奖励领取须知 | 福利地址 | 持续时间
+ * HTML 结构：
+ * <table cellspacing="0" class="t_table" style="width:98%">
+ *   <tr style="background-color:rgb(153, 50, 204)">
+ *     <td>福利类型</td><td>福利地址</td><td>奖励领取须知</td><td>主要奖励</td><td>持续时间</td>
+ *   </tr>
+ *   <tr>
+ *     <td><strong><font>【每日参与】</font>社区20周年庆</strong></td>
+ *     <td><a href="...urlintercept&referer_url=https%3A%2F%2F...">...</a></td>
+ *     ...
+ *   </tr>
  */
 
-// 通过 API 代理抓取 COLG 页面（兼容本地 Vite 代理和 Vercel Serverless）
+// 通过 API 代理抓取 COLG 页面（兼容本地 Vite 代理和 GitHub Pages 部署）
 function getColgUrl(path) {
   return `/api/colg?path=${encodeURIComponent(path)}`;
 }
@@ -31,7 +38,8 @@ function parseDuration(duration) {
     };
   }
 
-  const match = duration.match(/-(\d{1,2})月(\d{1,2})日/);
+  // 解析 "-8月18日" 格式
+  const match = duration.match(/(\d{1,2})月(\d{1,2})日/);
   if (match) {
     const month = parseInt(match[1]) - 1;
     const day = parseInt(match[2]);
@@ -57,23 +65,34 @@ function parseDuration(duration) {
 }
 
 /**
+ * 从 urlintercept 链接中提取真实 URL
+ */
+function extractRealUrl(href) {
+  if (!href) return '';
+  // 处理 COLG 的跳转链接: forum.php?mod=urlintercept&referer_url=https%3A%2F%2F...
+  const match = href.match(/referer_url=([^&]+)/);
+  if (match) {
+    return decodeURIComponent(match[1]);
+  }
+  return href;
+}
+
+/**
  * 根据表头确定列索引映射
- * 返回 { titleIdx, urlIdx, descIdx, rewardsIdx, durationIdx }
  */
 function getColumnMap(headers) {
   const map = { titleIdx: 0, urlIdx: -1, descIdx: -1, rewardsIdx: -1, durationIdx: -1 };
 
   headers.forEach((h, i) => {
-    const text = h.toLowerCase();
-    if (text.includes('福利类型') || text.includes('活动类型')) {
+    if (h.includes('福利类型') || h.includes('活动类型')) {
       map.titleIdx = i;
-    } else if (text.includes('福利地址') || text.includes('活动地址')) {
+    } else if (h.includes('福利地址') || h.includes('活动地址')) {
       map.urlIdx = i;
-    } else if (text.includes('奖励领取须知') || text.includes('领取须知') || text.includes('参与方式')) {
+    } else if (h.includes('奖励领取须知') || h.includes('领取须知') || h.includes('参与方式')) {
       map.descIdx = i;
-    } else if (text.includes('主要奖励') || text.includes('奖励')) {
+    } else if (h.includes('主要奖励') || h.includes('奖励')) {
       map.rewardsIdx = i;
-    } else if (text.includes('持续时间') || text.includes('时间')) {
+    } else if (h.includes('持续时间') || h.includes('时间')) {
       map.durationIdx = i;
     }
   });
@@ -83,6 +102,7 @@ function getColumnMap(headers) {
 
 /**
  * 从 HTML 中提取所有活动
+ * 只解析 class="t_table" 的表格（COLG 活动表格专用类名）
  */
 export function parseActivitiesFromHTML(html) {
   const parser = new DOMParser();
@@ -91,30 +111,27 @@ export function parseActivitiesFromHTML(html) {
   const activities = [];
   let idCounter = 1;
 
-  const tables = doc.querySelectorAll('table');
+  // 只选择 t_table 类的表格（活动表格）
+  const tables = doc.querySelectorAll('table.t_table');
 
   tables.forEach((table) => {
     const rows = table.querySelectorAll('tr');
     if (rows.length < 2) return;
 
     // 读取表头，确定列索引
-    const headerCells = rows[0].querySelectorAll('th, td');
-    const headers = Array.from(headerCells).map(c => c.textContent.trim().replace(/\*\*/g, ''));
+    const headerCells = rows[0].querySelectorAll('td, th');
+    const headers = Array.from(headerCells).map(c => c.textContent.trim());
     const colMap = getColumnMap(headers);
 
-    // 判断是否是长期活动表
-    const isLongTermTable = headers.some(h => h.includes('长期活动')) ||
-      table.closest('section, div')?.textContent?.includes('长期活动');
+    // 判断是否是长期活动表（通过表头或上下文判断）
+    const tableText = table.textContent;
+    const isLongTermTable = tableText.includes('长期活动');
 
     for (let i = 1; i < rows.length; i++) {
       const row = rows[i];
       const cells = row.querySelectorAll('td, th');
       if (cells.length < 3) continue;
 
-      const rowText = row.textContent.trim();
-      if (!rowText || rowText === '---') continue;
-
-      // 安全地按索引取单元格
       const getCell = (idx) => (idx >= 0 && idx < cells.length) ? cells[idx] : null;
 
       const typeCell = getCell(colMap.titleIdx);
@@ -125,12 +142,12 @@ export function parseActivitiesFromHTML(html) {
 
       if (!typeCell) continue;
 
-      const fullTitle = typeCell.textContent.trim().replace(/\*\*/g, '');
+      const fullTitle = typeCell.textContent.trim();
       const categoryMatch = fullTitle.match(/【(.*?)】/);
       const category = categoryMatch ? categoryMatch[1] : (isLongTermTable ? '长期活动' : '限时活动');
-      const title = fullTitle.replace(/【.*?】/g, '').trim();
+      const title = fullTitle.replace(/【.*?】/g, '').replace(/NEW/, '').trim();
 
-      // 跳过表头行
+      // 跳过表头行和空行
       if (title.includes('福利类型') || title.includes('活动类型') || !title) continue;
 
       // 提取链接
@@ -138,21 +155,15 @@ export function parseActivitiesFromHTML(html) {
       if (urlCell) {
         const link = urlCell.querySelector('a');
         if (link) {
-          let href = link.getAttribute('href') || '';
-          if (href.includes('urlintercept')) {
-            const match = href.match(/referer_url=([^&]+)/);
-            if (match) {
-              href = decodeURIComponent(match[1]);
-            }
-          }
-          url = href;
+          url = extractRealUrl(link.getAttribute('href') || '');
         }
       }
 
-      const description = descCell ? descCell.textContent.trim().replace(/\*\*/g, '') : '';
-      const rewards = rewardsCell ? rewardsCell.textContent.trim().replace(/\*\*/g, '') : '';
-      const duration = durationCell ? durationCell.textContent.trim().replace(/\*\*/g, '') : '-';
+      const description = descCell ? descCell.textContent.trim() : '';
+      const rewards = rewardsCell ? rewardsCell.textContent.trim() : '';
+      const duration = durationCell ? durationCell.textContent.trim() : '-';
 
+      // 判断来源
       let source = 'official';
       if (url && (url.includes('colg.cn') || url.includes('hub.bbs.colg.cn'))) {
         source = 'colg';
