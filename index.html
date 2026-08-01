@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="light" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DNF 活动聚合</title>
+    <link rel="stylesheet" href="./src/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.1/dist/index.global.js"></script>
+    <script src="https://unpkg.com/lucide@1.8.0/dist/umd/lucide.min.js"></script>
+    <style type="text/tailwindcss">
+  @theme inline {
+    --color-background: var(--dnf-background);
+    --color-foreground: var(--dnf-foreground);
+    --color-card: var(--dnf-card);
+    --color-card-foreground: var(--dnf-card-foreground);
+    --color-popover: var(--dnf-popover);
+    --color-popover-foreground: var(--dnf-popover-foreground);
+    --color-primary: var(--dnf-primary);
+    --color-primary-foreground: var(--dnf-primary-foreground);
+    --color-muted: var(--dnf-muted);
+    --color-muted-foreground: var(--dnf-muted-foreground);
+    --color-border: var(--dnf-border);
+    --color-input: var(--dnf-input);
+    --color-ring: var(--dnf-ring);
+    --color-state-warning: var(--dnf-state-warning);
+    --color-state-error: var(--dnf-state-error);
+    --radius-sm: var(--dnf-radius-sm);
+    --radius-md: var(--dnf-radius-md);
+    --radius-lg: var(--dnf-radius-lg);
+  }
+  @layer base {
+    body { background: var(--dnf-background); color: var(--dnf-foreground); }
+    td, th { @apply break-words; word-break: break-all; word-break: auto-phrase; }
+    th { @apply whitespace-nowrap; }
+  }
+    </style>
+</head>
+<body class="min-h-screen font-sans antialiased">
+    <main class="min-h-screen pb-12">
+      <!-- Header -->
+      <header data-region="header" class="sticky top-0 z-40 bg-background border-b border-border">
+        <div class="dnf-page-shell h-16 flex items-center justify-between gap-4">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
+              <i data-lucide="swords" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0">
+              <h1 class="text-lg font-bold text-foreground truncate leading-tight">DNF 活动聚合</h1>
+              <p class="text-xs text-muted-foreground truncate">未过期活动一览</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="btn-collect" class="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-input bg-background text-foreground text-sm font-medium hover:bg-muted transition-colors">
+              <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+              <span class="hidden sm:inline">一键收集</span>
+              <span class="sm:hidden">收集</span>
+            </button>
+            <button id="btn-blacklist" class="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-input bg-background text-foreground text-sm font-medium hover:bg-muted transition-colors" title="黑名单管理">
+              <i data-lucide="ban" class="w-4 h-4"></i>
+              <span class="hidden sm:inline">黑名单</span>
+            </button>
+            <button id="btn-open-add" class="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>手动添加</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Source Tabs -->
+      <section data-region="source-tabs" class="bg-background border-b border-border">
+        <div class="dnf-page-shell py-4">
+          <nav class="inline-flex p-1 rounded-lg bg-muted border border-border gap-1" aria-label="活动来源筛选">
+            <button data-tab="all" class="tab-btn px-4 py-1.5 text-sm font-semibold rounded-md transition-colors" data-active="true">全部</button>
+            <button data-tab="official" class="tab-btn px-4 py-1.5 text-sm font-medium rounded-md text-muted-foreground hover:text-foreground hover:bg-background transition-colors">官方</button>
+            <button data-tab="colg" class="tab-btn px-4 py-1.5 text-sm font-medium rounded-md text-muted-foreground hover:text-foreground hover:bg-background transition-colors">Colg</button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- Filter Bar -->
+      <section data-region="filter-bar" class="bg-background">
+        <div class="dnf-page-shell py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div class="inline-flex items-center gap-1.5 text-muted-foreground">
+            <i data-lucide="clock" class="w-4 h-4 shrink-0"></i>
+            <span id="current-time">当前时间：--</span>
+          </div>
+          <div class="inline-flex items-center gap-1.5 text-muted-foreground">
+            <i data-lucide="filter" class="w-4 h-4 shrink-0"></i>
+            <span>仅展示未过期活动</span>
+            <span id="expired-badge" class="text-xs px-2 py-0.5 rounded-full bg-muted border border-border text-muted-foreground hidden"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Activity Grid -->
+      <section data-region="activity-grid" class="bg-background">
+        <div class="dnf-page-shell py-6">
+          <div id="activity-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6"></div>
+        </div>
+      </section>
+
+      <!-- Empty State -->
+      <section data-region="empty-state" class="bg-background hidden" id="empty-state">
+        <div class="dnf-page-shell py-16 flex flex-col items-center text-center">
+          <div class="w-16 h-16 rounded-full bg-muted flex items-center justify-center text-muted-foreground mb-4">
+            <i data-lucide="inbox" class="w-8 h-8"></i>
+          </div>
+          <h2 class="text-lg font-semibold text-foreground mb-1">暂无未过期活动</h2>
+          <p class="text-sm text-muted-foreground mb-4">当前筛选条件下没有符合条件的活动</p>
+          <button id="btn-empty-add" class="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>手动添加活动</span>
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Add Activity Modal -->
+    <div id="add-modal" class="fixed inset-0 z-50 hidden">
+      <div id="add-modal-backdrop" class="absolute inset-0 bg-black/40"></div>
+      <div class="absolute inset-0 flex items-center justify-center p-4">
+        <div class="bg-card rounded-lg shadow-lg w-full max-w-lg p-6 relative">
+          <button id="add-modal-close" class="absolute top-4 right-4 text-muted-foreground hover:text-foreground">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+          <h2 class="text-lg font-semibold text-foreground mb-4">手动添加活动</h2>
+          <form id="add-form" class="space-y-4">
+            <div>
+              <label class="block text-sm font-medium text-foreground mb-1">活动标题</label>
+              <input type="text" name="title" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" placeholder="输入活动标题">
+            </div>
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="block text-sm font-medium text-foreground mb-1">开始日期</label>
+                <input type="date" name="startDate" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring">
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-foreground mb-1">结束日期</label>
+                <input type="date" name="endDate" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring">
+              </div>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-foreground mb-1">来源</label>
+              <select name="source" class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring">
+                <option value="official">官方</option>
+                <option value="colg">Colg</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-foreground mb-1">活动链接（可选）</label>
+              <input type="url" name="url" class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" placeholder="https://...">
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-foreground mb-1">活动描述（可选）</label>
+              <textarea name="description" rows="3" class="w-full px-3 py-2 rounded-md border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-none" placeholder="输入活动描述"></textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" id="add-cancel" class="h-9 px-4 rounded-md border border-input bg-background text-foreground text-sm font-medium hover:bg-muted transition-colors">取消</button>
+              <button type="submit" class="h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity">添加</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Blacklist Panel -->
+    <div id="blacklist-panel" class="fixed inset-0 z-50 hidden">
+      <div id="blacklist-backdrop" class="absolute inset-0 bg-black/40"></div>
+      <div class="absolute inset-y-0 right-0 w-full max-w-sm flex">
+        <div class="bg-card w-full h-full shadow-lg p-6 overflow-y-auto">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold text-foreground">黑名单管理</h2>
+            <button id="blacklist-close" class="text-muted-foreground hover:text-foreground">
+              <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+          </div>
+          <p class="text-sm text-muted-foreground mb-4">被删除的活动不会在爬取时再次拉取</p>
+          <div id="blacklist-list" class="space-y-2"></div>
+          <div id="blacklist-empty" class="hidden flex flex-col items-center py-12 text-center">
+            <div class="w-12 h-12 rounded-full bg-muted flex items-center justify-center text-muted-foreground mb-3">
+              <i data-lucide="check-circle" class="w-6 h-6"></i>
+            </div>
+            <p class="text-sm text-muted-foreground">黑名单为空</p>
+          </div>
+          <div class="mt-6 pt-4 border-t border-border">
+            <button id="btn-clear-blacklist" class="w-full h-9 rounded-md border border-input bg-background text-sm font-medium text-muted-foreground hover:text-state-error hover:border-state-error/30 transition-colors">
+              清空黑名单
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+</body>
+</html>
